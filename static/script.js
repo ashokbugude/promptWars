@@ -1,11 +1,25 @@
 const destinationInput = document.getElementById('destination');
 const destinationSuggestions = document.getElementById('destination-suggestions');
 const destinationPlaceIdInput = document.getElementById('destination-place-id');
+const destinationError = document.getElementById('destination-error');
 let destinationLookup = {};
 let destinationFetchTimer = null;
 
+function clearDestinationError() {
+    destinationError.textContent = '';
+    destinationError.classList.add('hidden');
+    destinationInput.classList.remove('input-error');
+}
+
+function showDestinationError(message) {
+    destinationError.textContent = message;
+    destinationError.classList.remove('hidden');
+    destinationInput.classList.add('input-error');
+}
+
 destinationInput.addEventListener('input', () => {
     destinationPlaceIdInput.value = '';
+    clearDestinationError();
     const query = destinationInput.value.trim();
     destinationLookup = {};
     destinationSuggestions.innerHTML = '';
@@ -36,6 +50,7 @@ destinationInput.addEventListener('input', () => {
 });
 
 destinationInput.addEventListener('change', () => {
+    clearDestinationError();
     const selectedPlaceId = destinationLookup[destinationInput.value.trim()];
     destinationPlaceIdInput.value = selectedPlaceId || '';
 });
@@ -58,6 +73,7 @@ document.getElementById('trip-form').addEventListener('submit', async (e) => {
     const resultContainer = document.getElementById('result-container');
     const statusRegion = document.getElementById('status-region');
     const errorRegion = document.getElementById('error-region');
+    clearDestinationError();
 
     // UI Loading State
     submitBtn.disabled = true;
@@ -100,6 +116,9 @@ document.getElementById('trip-form').addEventListener('submit', async (e) => {
 
     } catch (error) {
         errorRegion.textContent = `Error: ${error.message}`;
+        if (error.message.toLowerCase().includes('invalid destination')) {
+            showDestinationError(error.message);
+        }
     } finally {
         // Reset UI State
         submitBtn.disabled = false;

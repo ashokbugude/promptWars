@@ -128,6 +128,13 @@ h2 {
     flex: 1;
 }
 
+.field-error {
+    margin-top: 0.5rem;
+    color: #fca5a5;
+    font-size: 0.9rem;
+    font-weight: 600;
+}
+
 label {
     display: block;
     margin-bottom: 0.5rem;
@@ -146,6 +153,11 @@ input, select {
     font-size: 1rem;
     transition: all 0.3s ease;
     outline: none;
+}
+
+input.input-error {
+    border-color: #ef4444;
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.25);
 }
 
 input:focus, select:focus {

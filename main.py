@@ -16,11 +16,17 @@ from dotenv import load_dotenv
 from google import genai  # pylint: disable=no-name-in-module
 from google.genai import types  # pylint: disable=import-error,no-name-in-module
 from google.api_core.exceptions import GoogleAPICallError  # pylint: disable=import-error,no-name-in-module
+from starlette.responses import Response
 
 try:
     from google.cloud import secretmanager
 except ImportError:  # pragma: no cover - optional in local fallback setups
     secretmanager = None
+
+try:
+    import google.cloud.logging as gcp_logging
+except ImportError:  # pragma: no cover - optional in local fallback setups
+    gcp_logging = None
 
 # 1. Structured Logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -29,6 +35,20 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 app = FastAPI(title="WanderAI Experience Engine", version="2.0")
+
+def configure_google_cloud_logging() -> None:
+    """Enable Cloud Logging handler on GCP; keep local fallback logger."""
+    if not gcp_logging:
+        logger.info("google-cloud-logging package not installed; using standard logging only.")
+        return
+    try:
+        logging_client = gcp_logging.Client()
+        logging_client.setup_logging()
+        logger.info("Google Cloud Logging configured successfully.")
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("Cloud Logging setup failed; continuing with standard logging. %s", str(exc))
+
+configure_google_cloud_logging()
 
 # 2. CORS Security
 ALLOWED_ORIGINS = [
@@ -232,6 +252,7 @@ async def resolve_destination_for_trip(destination: str, destination_place_id: O
 @app.middleware("http")
 async def enforce_security_controls(request: Request, call_next):
     """Apply request limits, API rate limiting, and response security headers."""
+    start_ts = time.perf_counter()
     content_length = request.headers.get("content-length")
     if content_length and int(content_length) > MAX_REQUEST_BYTES:
         return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
@@ -262,7 +283,37 @@ async def enforce_security_controls(request: Request, call_next):
         "frame-ancestors 'none'; "
         "form-action 'self'"
     )
+    logger.info(
+        "request_completed path=%s method=%s status=%s latency_ms=%.2f",
+        request.url.path,
+        request.method,
+        response.status_code,
+        (time.perf_counter() - start_ts) * 1000,
+    )
     return response
+
+@app.exception_handler(HTTPException)
+async def handle_http_exception(request: Request, exc: HTTPException) -> JSONResponse:
+    """Return safe HTTP error response while logging structured context."""
+    logger.warning(
+        "http_exception path=%s method=%s status=%s detail=%s",
+        request.url.path,
+        request.method,
+        exc.status_code,
+        exc.detail,
+    )
+    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
+@app.exception_handler(Exception)
+async def handle_unexpected_exception(request: Request, exc: Exception) -> Response:
+    """Catch unhandled exceptions and prevent stack leaks to clients."""
+    logger.exception(
+        "unexpected_exception path=%s method=%s message=%s",
+        request.url.path,
+        request.method,
+        str(exc),
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 @app.get("/")
 async def read_index():

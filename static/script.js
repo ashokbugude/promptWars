@@ -2,6 +2,7 @@ const destinationInput = document.getElementById('destination');
 const destinationSuggestions = document.getElementById('destination-suggestions');
 const destinationPlaceIdInput = document.getElementById('destination-place-id');
 const destinationError = document.getElementById('destination-error');
+const destinationHelp = document.getElementById('destination-help');
 let destinationLookup = {};
 let destinationFetchTimer = null;
 
@@ -9,6 +10,7 @@ function clearDestinationError() {
     destinationError.textContent = '';
     destinationError.classList.add('hidden');
     destinationInput.classList.remove('input-error');
+    destinationHelp.textContent = 'Tip: select a suggestion for best accuracy.';
 }
 
 function showDestinationError(message) {
@@ -33,6 +35,9 @@ destinationInput.addEventListener('input', () => {
         try {
             const response = await fetch(`/api/location/suggest?q=${encodeURIComponent(query)}`);
             if (!response.ok) {
+                if (response.status === 503) {
+                    destinationHelp.textContent = 'Suggestions unavailable right now. You can still type destination manually.';
+                }
                 return;
             }
             const data = await response.json();
@@ -177,7 +182,13 @@ function renderItinerary(data) {
                 if (act.location) {
                     const loc = document.createElement('div');
                     loc.className = 'activity-loc';
-                    loc.textContent = `Location: ${act.location}`;
+                    const mapLink = document.createElement('a');
+                    mapLink.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(act.location)}`;
+                    mapLink.target = '_blank';
+                    mapLink.rel = 'noopener noreferrer';
+                    mapLink.textContent = act.location;
+                    mapLink.setAttribute('aria-label', `Open ${act.location} in Google Maps`);
+                    loc.append('Location: ', mapLink);
                     details.appendChild(loc);
                 }
                 activity.append(timeNode, details);

@@ -27,6 +27,7 @@
                         <input type="text" id="destination" list="destination-suggestions" placeholder="Search city or country" required aria-required="true" minlength="2" maxlength="100" autocomplete="off">
                         <datalist id="destination-suggestions"></datalist>
                         <input type="hidden" id="destination-place-id">
+                        <p id="destination-help" class="field-help">Tip: select a suggestion for best accuracy.</p>
                         <p id="destination-error" class="field-error hidden" role="alert" aria-live="assertive"></p>
                     </div>
 
@@ -47,7 +48,7 @@
 
                     <div class="form-group">
                         <label for="interests">Interests (comma separated)</label>
-                        <input type="text" id="interests" placeholder="e.g. Food, History, Nature" required aria-required="true">
+                        <input type="text" id="interests" placeholder="e.g. Food, History, Nature (optional)" aria-required="false">
                     </div>
 
                     <div class="form-group">

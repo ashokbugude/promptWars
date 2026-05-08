@@ -10,7 +10,7 @@ from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, constr
 import httpx
 from dotenv import load_dotenv
 from google import genai  # pylint: disable=no-name-in-module
@@ -101,12 +101,25 @@ else:
 class TripRequest(BaseModel):
     """Validated trip preferences used to generate an itinerary."""
 
+    model_config = ConfigDict(extra="forbid")
+
     destination: str = Field(..., min_length=2, max_length=100, description="Destination city or country")
     duration_days: int = Field(..., ge=1, le=14, description="Duration of the trip in days (1-14)")
     budget: str = Field(..., pattern="^(budget|moderate|luxury)$", description="Budget level")
-    interests: List[str] = Field(..., max_length=10, description="List of interests (max 10)")
+    interests: List[constr(min_length=1, max_length=40)] = Field(default_factory=list, max_length=10, description="Optional list of interests (max 10)")
     additional_constraints: str = Field("", max_length=500, description="Real-time constraints like weather or accessibility")
     destination_place_id: Optional[str] = Field(None, max_length=255, description="Google Place ID for validated destination")
+
+class LocationSuggestion(BaseModel):
+    """Single location suggestion option."""
+
+    label: str
+    place_id: str
+
+class LocationSuggestResponse(BaseModel):
+    """Location suggestions response payload."""
+
+    suggestions: List[LocationSuggestion]
 
 # Response Schemas for Native Gemini Structured Output
 class Activity(BaseModel):
@@ -324,11 +337,11 @@ async def healthz() -> Dict[str, str]:
     """Lightweight health check endpoint for Cloud Run."""
     return {"status": "ok"}
 
-@app.get("/api/location/suggest")
-async def location_suggest(q: str = Query(..., min_length=2, max_length=100)) -> Dict[str, List[Dict[str, str]]]:
+@app.get("/api/location/suggest", response_model=LocationSuggestResponse)
+async def location_suggest(q: str = Query(..., min_length=2, max_length=100)) -> LocationSuggestResponse:
     """Suggest locations for searchable destination input."""
     suggestions = await fetch_place_suggestions(q)
-    return {"suggestions": suggestions}
+    return LocationSuggestResponse(suggestions=[LocationSuggestion(**item) for item in suggestions])
 
 @app.post("/api/plan")
 async def generate_plan(request: TripRequest) -> Dict[str, Any]:

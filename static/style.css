@@ -135,6 +135,12 @@ h2 {
     font-weight: 600;
 }
 
+.field-help {
+    margin-top: 0.45rem;
+    color: #93c5fd;
+    font-size: 0.85rem;
+}
+
 label {
     display: block;
     margin-bottom: 0.5rem;
@@ -301,6 +307,16 @@ button:disabled {
     display: flex;
     align-items: center;
     gap: 4px;
+}
+
+.activity-loc a {
+    color: inherit;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.activity-loc a:hover {
+    color: #60a5fa;
 }
 
 /* Animations */

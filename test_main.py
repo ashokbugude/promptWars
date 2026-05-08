@@ -138,6 +138,19 @@ def test_api_plan_validation_error_missing_fields():
     response = client.post("/api/plan", json={"destination": "Paris"})
     assert response.status_code == 422
 
+def test_api_plan_validation_error_unknown_field():
+    response = client.post(
+        "/api/plan",
+        json={
+            "destination": "Paris",
+            "duration_days": 3,
+            "budget": "budget",
+            "interests": ["Art"],
+            "unexpected": "field",
+        },
+    )
+    assert response.status_code == 422
+
 def test_api_plan_validation_error_bounds():
     # Test duration out of bounds (max 14)
     response = client.post("/api/plan", json={

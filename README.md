@@ -24,6 +24,7 @@ Our core logic revolves around **Native Structured Output Generation** and **Dyn
 - **Security:** Strict Pydantic validation, restricted CORS, request-size guardrails, IP-based rate limiting, and secure response headers (CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`).
 - **Efficiency:** Async-safe in-memory LRU + TTL cache avoids repeated Gemini calls for identical requests and improves latency/cost.
 - **Testing:** `pytest` suite covers validation failures, mocked Gemini success flow, cache hits, TTL expiry, rate limiting, payload limits, CORS behavior, and health endpoint.
+- **Testing:** `pytest` suite covers validation failures (including unknown-field rejection), mocked Gemini success flow, cache hits, TTL expiry, rate limiting, payload limits, CORS behavior, and health endpoint.
 - **Accessibility:** Semantic HTML, ARIA live regions, skip-link support, keyboard-visible focus states, reduced-motion support, and screen-reader friendly status/error regions.
 - **Google Services Integration:** Gemini via `google-genai` with **native `response_schema` structured outputs**, optional runtime API key loading from **Google Secret Manager**, Google Maps Places-powered destination autocomplete/validation, and structured operational logs in **Google Cloud Logging**.
 

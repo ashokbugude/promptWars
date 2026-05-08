@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Travel Planner</title>
+    <meta name="description" content="Dynamic trip planning using Google Gemini API">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <div class="background-glow"></div>
+    
+    <div class="container">
+        <header>
+            <h1>Wander<span>AI</span></h1>
+            <p>Your intelligent, dynamic travel planning engine.</p>
+        </header>
+
+        <main>
+            <section class="glass-panel form-section">
+                <h2>Plan Your Next Adventure</h2>
+                <form id="trip-form">
+                    <div class="form-group">
+                        <label for="destination">Where do you want to go?</label>
+                        <input type="text" id="destination" placeholder="e.g. Tokyo, Japan" required>
+                    </div>
+
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label for="duration">Duration (Days)</label>
+                            <input type="number" id="duration" min="1" max="14" value="3" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="budget">Budget Level</label>
+                            <select id="budget" required>
+                                <option value="budget">Budget-Friendly</option>
+                                <option value="moderate" selected>Moderate</option>
+                                <option value="luxury">Luxury</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="interests">Interests (comma separated)</label>
+                        <input type="text" id="interests" placeholder="e.g. Food, History, Nature" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="constraints">Special Requirements or Real-Time Constraints</label>
+                        <input type="text" id="constraints" placeholder="e.g. Needs wheelchair access, it might rain">
+                    </div>
+
+                    <button type="submit" id="submit-btn">
+                        <span>Generate Itinerary</span>
+                        <div class="spinner hidden" id="loading-spinner"></div>
+                    </button>
+                </form>
+            </section>
+
+            <section class="glass-panel result-section hidden" id="result-container">
+                <h2 id="result-destination"></h2>
+                <p id="result-summary" class="summary-text"></p>
+                <div id="itinerary-days" class="itinerary-grid">
+                    <!-- Days will be injected here -->
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>

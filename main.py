@@ -2,15 +2,25 @@ import os
 import json
 import logging
 import hashlib
-from typing import List
-from fastapi import FastAPI, HTTPException
+import asyncio
+import time
+from collections import OrderedDict
+from typing import Any, Dict, List, Optional, Tuple
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, constr
+from pydantic import BaseModel, Field
+import httpx
 from dotenv import load_dotenv
-from google import genai
-from google.genai import types
+from google import genai  # pylint: disable=no-name-in-module
+from google.genai import types  # pylint: disable=import-error,no-name-in-module
+from google.api_core.exceptions import GoogleAPICallError  # pylint: disable=import-error,no-name-in-module
+
+try:
+    from google.cloud import secretmanager
+except ImportError:  # pragma: no cover - optional in local fallback setups
+    secretmanager = None
 
 # 1. Structured Logging
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -21,75 +31,276 @@ load_dotenv()
 app = FastAPI(title="WanderAI Experience Engine", version="2.0")
 
 # 2. CORS Security
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        "ALLOWED_ORIGINS",
+        "http://localhost:8080,http://127.0.0.1:8080",
+    ).split(",")
+    if origin.strip()
+]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], # In production, restrict this to specific domains
-    allow_credentials=True,
-    allow_methods=["GET", "POST"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
+def resolve_gemini_api_key() -> Optional[str]:
+    """Resolve Gemini API key from env, then Secret Manager if configured."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if api_key:
+        return api_key
+
+    project_id = os.getenv("GOOGLE_CLOUD_PROJECT") or os.getenv("GCP_PROJECT")
+    secret_name = os.getenv("GEMINI_API_KEY_SECRET", "GEMINI_API_KEY")
+    if not project_id or not secretmanager:
+        return None
+
+    secret_path = f"projects/{project_id}/secrets/{secret_name}/versions/latest"
+    try:
+        sm_client = secretmanager.SecretManagerServiceClient()
+        response = sm_client.access_secret_version(request={"name": secret_path})
+        return response.payload.data.decode("utf-8")
+    except (GoogleAPICallError, OSError, ValueError) as exc:
+        logger.warning("Unable to read Gemini key from Secret Manager: %s", str(exc))
+        return None
+
 # Configure Gemini API
-API_KEY = os.getenv("GEMINI_API_KEY")
+API_KEY = resolve_gemini_api_key()
 if API_KEY:
     client = genai.Client(api_key=API_KEY)
     logger.info("Gemini API Client configured successfully.")
 else:
     client = None
-    logger.warning("GEMINI_API_KEY not found in environment variables.")
+    logger.warning("Gemini API key not found in environment variables or Secret Manager.")
 
 # 3. Strict Input Validation (Security)
 class TripRequest(BaseModel):
+    """Validated trip preferences used to generate an itinerary."""
+
     destination: str = Field(..., min_length=2, max_length=100, description="Destination city or country")
     duration_days: int = Field(..., ge=1, le=14, description="Duration of the trip in days (1-14)")
     budget: str = Field(..., pattern="^(budget|moderate|luxury)$", description="Budget level")
     interests: List[str] = Field(..., max_length=10, description="List of interests (max 10)")
     additional_constraints: str = Field("", max_length=500, description="Real-time constraints like weather or accessibility")
+    destination_place_id: Optional[str] = Field(None, max_length=255, description="Google Place ID for validated destination")
 
 # Response Schemas for Native Gemini Structured Output
 class Activity(BaseModel):
+    """A single itinerary activity."""
+
     time: str = Field(description="Time of day (e.g., Morning, 10:00 AM)")
     description: str = Field(description="Description of the activity")
     location: str = Field(description="Specific location name")
 
 class DailyPlan(BaseModel):
+    """A single day within a trip itinerary."""
+
     day_number: int
     theme: str = Field(description="Theme for the day")
     activities: List[Activity]
 
 class TripItinerary(BaseModel):
+    """The full itinerary returned from Gemini structured output."""
+
     destination: str
     summary: str = Field(description="Engaging trip summary including constraints handled")
     days: List[DailyPlan]
 
-# 4. In-Memory Cache for Efficiency
-_itinerary_cache = {}
+class AsyncLruCache:
+    """A small async-safe in-memory LRU+TTL cache for identical trip requests."""
+
+    def __init__(self, maxsize: int = 128, ttl_seconds: int = 600):
+        self._maxsize = maxsize
+        self._ttl_seconds = ttl_seconds
+        self._data: "OrderedDict[str, Tuple[Any, float]]" = OrderedDict()
+        self._lock = asyncio.Lock()
+
+    async def get(self, key: str) -> Optional[Any]:
+        """Return cached value if present and not expired."""
+        async with self._lock:
+            if key not in self._data:
+                return None
+            value, created_at = self._data[key]
+            if (time.monotonic() - created_at) > self._ttl_seconds:
+                del self._data[key]
+                return None
+            self._data.move_to_end(key)
+            return value
+
+    async def set(self, key: str, value: Any) -> None:
+        """Set value and evict oldest entry if capacity exceeded."""
+        async with self._lock:
+            self._data[key] = (value, time.monotonic())
+            self._data.move_to_end(key)
+            if len(self._data) > self._maxsize:
+                self._data.popitem(last=False)
+
+# 4. In-Memory Cache for Efficiency (async LRU)
+_itinerary_cache = AsyncLruCache(maxsize=256, ttl_seconds=int(os.getenv("CACHE_TTL_SECONDS", "600")))
+
+class InMemoryRateLimiter:
+    """Simple async-safe fixed-window limiter keyed by client IP."""
+
+    def __init__(self, max_requests: int = 20, window_seconds: int = 60):
+        self.max_requests = max_requests
+        self.window_seconds = window_seconds
+        self._events: Dict[str, List[float]] = {}
+        self._lock = asyncio.Lock()
+
+    async def allow_request(self, key: str) -> bool:
+        now = time.time()
+        cutoff = now - self.window_seconds
+        async with self._lock:
+            events = self._events.get(key, [])
+            events = [event_time for event_time in events if event_time >= cutoff]
+            if len(events) >= self.max_requests:
+                self._events[key] = events
+                return False
+            events.append(now)
+            self._events[key] = events
+            return True
+
+rate_limiter = InMemoryRateLimiter()
+MAX_REQUEST_BYTES = 16 * 1024
+MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY")
 
 def get_cache_key(request: TripRequest) -> str:
-    # Hash the request parameters to create a unique cache key
+    """Hash request parameters to create a stable cache key."""
     key_string = f"{request.destination}_{request.duration_days}_{request.budget}_{','.join(request.interests)}_{request.additional_constraints}"
     return hashlib.md5(key_string.encode()).hexdigest()
+
+def normalize_gemini_response(response: Any) -> Dict[str, Any]:
+    """Normalize Gemini SDK response to plain JSON-serializable dict."""
+    parsed = getattr(response, "parsed", None)
+    if isinstance(parsed, BaseModel):
+        return parsed.model_dump()
+    if isinstance(parsed, dict):
+        return parsed
+    return json.loads(response.text)
+
+async def _maps_get_json(url: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Perform an async GET request to Google Maps APIs and return parsed JSON."""
+    async with httpx.AsyncClient(timeout=8.0) as http_client:
+        response = await http_client.get(url, params=params)
+    response.raise_for_status()
+    return response.json()
+
+async def fetch_place_suggestions(query_text: str) -> List[Dict[str, str]]:
+    """Fetch location suggestions from Places Autocomplete API."""
+    if not MAPS_API_KEY:
+        raise HTTPException(status_code=503, detail="Maps API key not configured")
+
+    url = "https://maps.googleapis.com/maps/api/place/autocomplete/json"
+    payload = await _maps_get_json(url, {"input": query_text, "key": MAPS_API_KEY, "types": "(cities)"})
+    predictions = payload.get("predictions", [])
+    suggestions: List[Dict[str, str]] = []
+    for item in predictions[:8]:
+        suggestions.append(
+            {
+                "label": item.get("description", ""),
+                "place_id": item.get("place_id", ""),
+            }
+        )
+    return suggestions
+
+async def resolve_destination_for_trip(destination: str, destination_place_id: Optional[str]) -> str:
+    """Return canonical destination name; reject invalid location when Maps key is configured."""
+    if not MAPS_API_KEY:
+        return destination
+
+    if destination_place_id:
+        details_url = "https://maps.googleapis.com/maps/api/place/details/json"
+        payload = await _maps_get_json(
+            details_url,
+            {"place_id": destination_place_id, "fields": "formatted_address,name", "key": MAPS_API_KEY},
+        )
+        result = payload.get("result")
+        if not result:
+            raise HTTPException(status_code=400, detail="Invalid destination selected. Please choose a valid location.")
+        return result.get("formatted_address") or result.get("name") or destination
+
+    geocode_url = "https://maps.googleapis.com/maps/api/geocode/json"
+    payload = await _maps_get_json(geocode_url, {"address": destination, "key": MAPS_API_KEY})
+    if payload.get("status") == "ZERO_RESULTS" or not payload.get("results"):
+        raise HTTPException(status_code=400, detail="Invalid destination. Please select a valid city or country.")
+    return payload["results"][0].get("formatted_address", destination)
+
+@app.middleware("http")
+async def enforce_security_controls(request: Request, call_next):
+    """Apply request limits, API rate limiting, and response security headers."""
+    content_length = request.headers.get("content-length")
+    if content_length and int(content_length) > MAX_REQUEST_BYTES:
+        return JSONResponse(status_code=413, content={"detail": "Request payload too large"})
+
+    if request.url.path == "/api/plan" and request.method == "POST":
+        client_ip = request.client.host if request.client else "unknown"
+        if not await rate_limiter.allow_request(client_ip):
+            return JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Please retry shortly."},
+                headers={"Retry-After": "60"},
+            )
+
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com data:; "
+        "img-src 'self' data:; "
+        "connect-src 'self'; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'; "
+        "form-action 'self'"
+    )
+    return response
 
 @app.get("/")
 async def read_index():
     return FileResponse("static/index.html")
 
+@app.get("/healthz")
+async def healthz() -> Dict[str, str]:
+    """Lightweight health check endpoint for Cloud Run."""
+    return {"status": "ok"}
+
+@app.get("/api/location/suggest")
+async def location_suggest(q: str = Query(..., min_length=2, max_length=100)) -> Dict[str, List[Dict[str, str]]]:
+    """Suggest locations for searchable destination input."""
+    suggestions = await fetch_place_suggestions(q)
+    return {"suggestions": suggestions}
+
 @app.post("/api/plan")
-async def generate_plan(request: TripRequest):
+async def generate_plan(request: TripRequest) -> Dict[str, Any]:
+    """Generate a trip itinerary using Gemini, with async LRU caching."""
     if not client:
         logger.error("Attempted to call API without configured API Key.")
         raise HTTPException(status_code=500, detail="Gemini API Key not configured")
 
-    # Check Cache
-    cache_key = get_cache_key(request)
-    if cache_key in _itinerary_cache:
-        logger.info(f"Cache hit for {request.destination}")
-        return _itinerary_cache[cache_key]
+    canonical_destination = await resolve_destination_for_trip(request.destination, request.destination_place_id)
 
-    logger.info(f"Generating new itinerary for {request.destination} ({request.duration_days} days)")
+    # Check Cache
+    cache_key = hashlib.md5(
+        f"{canonical_destination}_{request.duration_days}_{request.budget}_{','.join(request.interests)}_{request.additional_constraints}".encode()
+    ).hexdigest()
+    cached = await _itinerary_cache.get(cache_key)
+    if cached is not None:
+        logger.info("Cache hit for %s", canonical_destination)
+        return cached
+
+    logger.info("Generating new itinerary for %s (%s days)", canonical_destination, request.duration_days)
 
     prompt = f"""
-    You are an expert travel planner. Create a highly detailed {request.duration_days}-day itinerary for {request.destination}.
+    You are an expert travel planner. Create a highly detailed {request.duration_days}-day itinerary for {canonical_destination}.
     Budget level: {request.budget}.
     Primary interests: {', '.join(request.interests)}.
     CRITICAL Real-Time Constraints: {request.additional_constraints if request.additional_constraints else 'None'}.
@@ -108,15 +319,16 @@ async def generate_plan(request: TripRequest):
             ),
         )
         
-        # The SDK guarantees the output matches our Pydantic schema
-        result = json.loads(response.text)
+        # Prefer SDK parsed object when available; fallback to JSON text.
+        result = normalize_gemini_response(response)
+        result["destination"] = canonical_destination
         
         # Store in cache
-        _itinerary_cache[cache_key] = result
+        await _itinerary_cache.set(cache_key, result)
         return result
     
     except Exception as e:
-        logger.error(f"Gemini API Error: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to generate plan: {str(e)}")
+        logger.error("Gemini API Error: %s", str(e))
+        raise HTTPException(status_code=500, detail=f"Failed to generate plan: {str(e)}") from e
 
 app.mount("/", StaticFiles(directory="static"), name="static")

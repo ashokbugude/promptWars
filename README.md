@@ -20,14 +20,22 @@ Our core logic revolves around **Native Structured Output Generation** and **Dyn
 
 ## 🧪 Evaluation Focus Areas Met (Main Challenge Upgrades)
 
-- **Code Quality:** Migrated from `print()` to a structured Python `logging` module. Implemented an asynchronous LRU caching mechanism to return duplicate queries instantly without hitting the API.
-- **Security:** Added **CORS Middleware** to prevent cross-origin attacks. Implemented rigorous Pydantic `Field` bounds (regex, min/max lengths) to neutralize prompt injection.
-- **Efficiency:** The custom in-memory caching system drastically reduces API costs and improves response speed for identical queries. Utilizing `gemini-2.5-flash` ensures maximum generation speed.
-- **Testing:** Expanded `test_main.py` using `pytest`. The suite specifically tests 422 Unprocessable Entity errors, bounds validation, and API fallback handling.
-- **Accessibility:** Overhauled the frontend with strict ARIA tags (`aria-live="polite"`, `aria-label`, `tabindex`), semantic HTML, and high-contrast glassmorphism to guarantee screen-reader compatibility and keyboard navigation.
-- **Google Services Integration:** Implemented the cutting-edge `google-genai` package using **Native Structured Outputs**. Configured the `Dockerfile` to seamlessly bind to Google Cloud Run's dynamic `$PORT`.
+- **Code Quality:** Fully typed FastAPI backend with docstrings, structured logging, and clear separation of request/response schemas.
+- **Security:** Strict Pydantic validation, restricted CORS, request-size guardrails, IP-based rate limiting, and secure response headers (CSP, `X-Frame-Options`, `nosniff`, `Referrer-Policy`).
+- **Efficiency:** Async-safe in-memory LRU + TTL cache avoids repeated Gemini calls for identical requests and improves latency/cost.
+- **Testing:** `pytest` suite covers validation failures, mocked Gemini success flow, cache hits, TTL expiry, rate limiting, payload limits, CORS behavior, and health endpoint.
+- **Accessibility:** Semantic HTML, ARIA live regions, skip-link support, keyboard-visible focus states, reduced-motion support, and screen-reader friendly status/error regions.
+- **Google Services Integration:** Gemini via `google-genai` with **native `response_schema` structured outputs**, optional runtime API key loading from **Google Secret Manager**, plus Google Maps Places-powered destination autocomplete and validation.
 
-## ⚙️ How to Deploy (Cloud Run)
+## ⚙️ Run Locally
+```bash
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements.txt
+.venv\Scripts\python -m uvicorn main:app --reload
+```
+
+## ☁️ Deploy to Google Cloud Run
+### Option A: Quick deploy with plain env var
 ```bash
 gcloud run deploy wanderai-engine \
   --source . \
@@ -35,6 +43,40 @@ gcloud run deploy wanderai-engine \
   --allow-unauthenticated \
   --set-env-vars="GEMINI_API_KEY=your_api_key_here"
 ```
+
+### Option B (recommended): Secret Manager + Cloud Run
+```bash
+# 1) Enable required APIs
+gcloud services enable run.googleapis.com secretmanager.googleapis.com cloudbuild.googleapis.com
+
+# 2) Create secret from your Gemini API key
+echo -n "your_api_key_here" | gcloud secrets create GEMINI_API_KEY --data-file=-
+
+# 3) Grant Cloud Run runtime service account access to secret
+gcloud projects add-iam-policy-binding $(gcloud config get-value project) \
+  --member="serviceAccount:$(gcloud projects describe $(gcloud config get-value project) --format='value(projectNumber)')-compute@developer.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+
+# 4) Deploy and bind secret as env var
+gcloud run deploy wanderai-engine \
+  --source . \
+  --region us-central1 \
+  --allow-unauthenticated \
+  --set-secrets="GEMINI_API_KEY=GEMINI_API_KEY:latest"
+```
+
+## ✅ Pre-Submission Checklist (PromptWars)
+- Public GitHub repo link (mandatory).
+- Single active branch for final submission.
+- Repo size under 10 MB.
+- No secrets committed (`.env`, API keys, tokens).
+- Tests passing: `.venv\Scripts\python -m pytest -q`.
+- Optional perf proof: `.venv\Scripts\python scripts\benchmark_cache.py`.
+- README includes chosen vertical, approach, assumptions, and deploy instructions.
+
+## 📈 Validation Artifacts
+- Automated accessibility static checks are included in `test_accessibility_static.py`.
+- Cache performance benchmark script is available at `scripts/benchmark_cache.py`.
 
 ## 📝 Assumptions Made
 - "Real-time updates" are provided by the user via the constraints input field, and the AI dynamically reasons over them rather than the backend making continuous polling requests to external live weather/traffic APIs (which minimizes failure points and maximizes speed).

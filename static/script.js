@@ -1,3 +1,45 @@
+const destinationInput = document.getElementById('destination');
+const destinationSuggestions = document.getElementById('destination-suggestions');
+const destinationPlaceIdInput = document.getElementById('destination-place-id');
+let destinationLookup = {};
+let destinationFetchTimer = null;
+
+destinationInput.addEventListener('input', () => {
+    destinationPlaceIdInput.value = '';
+    const query = destinationInput.value.trim();
+    destinationLookup = {};
+    destinationSuggestions.innerHTML = '';
+
+    if (query.length < 2) {
+        return;
+    }
+
+    clearTimeout(destinationFetchTimer);
+    destinationFetchTimer = setTimeout(async () => {
+        try {
+            const response = await fetch(`/api/location/suggest?q=${encodeURIComponent(query)}`);
+            if (!response.ok) {
+                return;
+            }
+            const data = await response.json();
+            destinationSuggestions.innerHTML = '';
+            (data.suggestions || []).forEach((item) => {
+                destinationLookup[item.label] = item.place_id;
+                const option = document.createElement('option');
+                option.value = item.label;
+                destinationSuggestions.appendChild(option);
+            });
+        } catch (_) {
+            // Keep manual entry fallback when suggestions are unavailable.
+        }
+    }, 250);
+});
+
+destinationInput.addEventListener('change', () => {
+    const selectedPlaceId = destinationLookup[destinationInput.value.trim()];
+    destinationPlaceIdInput.value = selectedPlaceId || '';
+});
+
 document.getElementById('trip-form').addEventListener('submit', async (e) => {
     e.preventDefault();
 
@@ -6,6 +48,7 @@ document.getElementById('trip-form').addEventListener('submit', async (e) => {
     const budget = document.getElementById('budget').value;
     const interestsStr = document.getElementById('interests').value;
     const constraints = document.getElementById('constraints').value;
+    const destinationPlaceId = destinationPlaceIdInput.value || null;
 
     const interests = interestsStr.split(',').map(i => i.trim()).filter(i => i);
 
@@ -13,12 +56,17 @@ document.getElementById('trip-form').addEventListener('submit', async (e) => {
     const btnText = submitBtn.querySelector('span');
     const spinner = document.getElementById('loading-spinner');
     const resultContainer = document.getElementById('result-container');
+    const statusRegion = document.getElementById('status-region');
+    const errorRegion = document.getElementById('error-region');
 
     // UI Loading State
     submitBtn.disabled = true;
+    submitBtn.setAttribute('aria-busy', 'true');
     btnText.textContent = 'Planning...';
     spinner.classList.remove('hidden');
     resultContainer.classList.add('hidden');
+    errorRegion.textContent = '';
+    statusRegion.textContent = 'Generating itinerary. Please wait.';
 
     try {
         const response = await fetch('/api/plan', {
@@ -28,6 +76,7 @@ document.getElementById('trip-form').addEventListener('submit', async (e) => {
             },
             body: JSON.stringify({
                 destination,
+                destination_place_id: destinationPlaceId,
                 duration_days,
                 budget,
                 interests,
@@ -45,13 +94,16 @@ document.getElementById('trip-form').addEventListener('submit', async (e) => {
         
         // Show result
         resultContainer.classList.remove('hidden');
+        statusRegion.textContent = 'Itinerary loaded.';
+        document.getElementById('result-destination').focus();
         resultContainer.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
     } catch (error) {
-        alert('Error: ' + error.message);
+        errorRegion.textContent = `Error: ${error.message}`;
     } finally {
         // Reset UI State
         submitBtn.disabled = false;
+        submitBtn.setAttribute('aria-busy', 'false');
         btnText.textContent = 'Generate Itinerary';
         spinner.classList.add('hidden');
     }
@@ -65,41 +117,55 @@ function renderItinerary(data) {
     daysContainer.innerHTML = ''; // Clear previous
 
     if (!data.days || !Array.isArray(data.days)) {
-        daysContainer.innerHTML = '<p>Error formatting itinerary data.</p>';
+        const errorText = document.createElement('p');
+        errorText.textContent = 'Error formatting itinerary data.';
+        daysContainer.appendChild(errorText);
         return;
     }
 
     data.days.forEach(day => {
         const card = document.createElement('div');
         card.className = 'day-card';
+        card.setAttribute('role', 'listitem');
 
-        let activitiesHtml = '';
+        const dayHeader = document.createElement('div');
+        dayHeader.className = 'day-header';
+        const dayTitle = document.createElement('div');
+        dayTitle.className = 'day-title';
+        dayTitle.textContent = `Day ${day.day_number || '?'}`;
+        const dayTheme = document.createElement('div');
+        dayTheme.className = 'day-theme';
+        dayTheme.textContent = day.theme || '';
+        dayHeader.append(dayTitle, dayTheme);
+
+        const dayActivities = document.createElement('div');
+        dayActivities.className = 'day-activities';
+
         if (day.activities && Array.isArray(day.activities)) {
             day.activities.forEach(act => {
-                activitiesHtml += `
-                    <div class="activity">
-                        <div class="activity-time">${act.time || 'Anytime'}</div>
-                        <div class="activity-details">
-                            <div class="activity-desc">${act.description || ''}</div>
-                            ${act.location ? `<div class="activity-loc">
-                                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path><circle cx="12" cy="10" r="3"></circle></svg>
-                                ${act.location}
-                            </div>` : ''}
-                        </div>
-                    </div>
-                `;
+                const activity = document.createElement('div');
+                activity.className = 'activity';
+                const timeNode = document.createElement('div');
+                timeNode.className = 'activity-time';
+                timeNode.textContent = act.time || 'Anytime';
+                const details = document.createElement('div');
+                details.className = 'activity-details';
+                const desc = document.createElement('div');
+                desc.className = 'activity-desc';
+                desc.textContent = act.description || '';
+                details.appendChild(desc);
+
+                if (act.location) {
+                    const loc = document.createElement('div');
+                    loc.className = 'activity-loc';
+                    loc.textContent = `Location: ${act.location}`;
+                    details.appendChild(loc);
+                }
+                activity.append(timeNode, details);
+                dayActivities.appendChild(activity);
             });
         }
-
-        card.innerHTML = `
-            <div class="day-header">
-                <div class="day-title">Day ${day.day_number || '?'}</div>
-                <div class="day-theme">${day.theme || ''}</div>
-            </div>
-            <div class="day-activities">
-                ${activitiesHtml}
-            </div>
-        `;
+        card.append(dayHeader, dayActivities);
         daysContainer.appendChild(card);
     });
 }

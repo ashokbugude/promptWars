@@ -1,5 +1,9 @@
 fastapi==0.110.1
+starlette==0.37.2
 uvicorn==0.29.0
 google-genai
+google-cloud-secret-manager
 pydantic==2.6.4
 python-dotenv==1.0.1
+pytest==8.2.2
+httpx==0.28.1

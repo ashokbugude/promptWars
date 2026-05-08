@@ -26,7 +26,7 @@ Our core logic revolves around **Native Structured Output Generation** and **Dyn
 - **Testing:** `pytest` suite covers validation failures, mocked Gemini success flow, cache hits, TTL expiry, rate limiting, payload limits, CORS behavior, and health endpoint.
 - **Testing:** `pytest` suite covers validation failures (including unknown-field rejection), mocked Gemini success flow, cache hits, TTL expiry, rate limiting, payload limits, CORS behavior, and health endpoint.
 - **Accessibility:** Semantic HTML, ARIA live regions, skip-link support, keyboard-visible focus states, reduced-motion support, and screen-reader friendly status/error regions.
-- **Google Services Integration:** Gemini via `google-genai` with **native `response_schema` structured outputs**, optional runtime API key loading from **Google Secret Manager**, Google Maps Places-powered destination autocomplete/validation, and structured operational logs in **Google Cloud Logging**.
+- **Google Services Integration:** Gemini via `google-genai` with **native `response_schema` structured outputs**, optional runtime API key loading from **Google Secret Manager**, Google Maps Places-powered destination autocomplete/validation, structured operational logs in **Google Cloud Logging**, and custom app metrics in **Cloud Monitoring** (`plan_requests_total`, `cache_hits_total`, `plan_success_total`, `plan_failures_total`).
 
 ## ⚙️ Run Locally
 ```bash
